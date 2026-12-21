@@ -1,0 +1,861 @@
+/*!
+ * ThePalCafe — Trade list embed (read only)
+ * Hosted: https://dalekcoffee.github.io/cafecarrdsite/Trade/embed.js
+ *
+ * Carrd embed (Type: Code):
+ *   <div id="dc-trade" data-src="LIST_ADDRESS" data-title="Trade pick list"></div>
+ *   <script src="https://dalekcoffee.github.io/cafecarrdsite/Trade/embed.js"></script>
+ *
+ * The list address is read from data-src on the mount div (fallback: data-src on the script tag); it is never
+ * stored in this file and must be https:// (a relative address only works on the preview page, github.io, localhost
+ * or a local file). The mount div is optional: without it the widget is inserted right after the script tag.
+ * data-title (optional, text only, 40 characters at most) is the title on the pick sheet.
+ *
+ * It reads the same published list as the Inventory embed, but shows no store at all: only the copies on hand and
+ * the TCGplayer market price (used as a trade value). Visitors tick cards and print or download a 4 x 6 pick sheet.
+ * Read only: the only network calls are one GET of the list and the card art. No cookies, no storage, no forms.
+ * Data text only ever goes in through textContent / createTextNode; the static shell is the only markup string.
+ */
+(function () {
+  'use strict';
+
+  var FONTS = 'https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&display=swap';
+  var ART = 'https://resopal-proxy.dalek.workers.dev/img/';
+  var PAGE = 24;
+  var MAX_CARDS = 5000;
+  var TIMEOUT = 10000;
+  var RETRY = [15, 30, 60, 120, 300];
+  var GIVE_UP = 30 * 60 * 1000;
+  var STALE = 6 * 60 * 60 * 1000;
+  var DEFAULT_TITLE = 'Trade pick list';
+
+  var COLOURS = { Red: '#e06a6a', Blue: '#6aa8e0', Green: '#7cc98a', Purple: '#b38be0', Colorless: '#b9bfd0' };
+  var COLOUR_ORDER = ['Red', 'Blue', 'Green', 'Purple', 'Colorless'];
+  // Lowest to highest. OSR and TSR share a tier, and so do TD and S (same order as the Inventory embed).
+  var RARITIES = ['TD', 'S', 'C', 'U', 'R', 'PR', 'RR', 'TSR', 'OSR', 'SR', 'SP', 'SSP', 'TSP', 'SSS'];
+  var TIER = { TD: 0, S: 0, C: 1, U: 2, R: 3, PR: 4, RR: 5, TSR: 6, OSR: 6, SR: 7, SP: 8, SSP: 9, TSP: 10, SSS: 11 };
+  var SORTS = [
+    ['rarity', 'Rarity (highest first)'],
+    ['code', 'Card number'],
+    ['name', 'Name A to Z'],
+    ['high', 'TCGplayer market: high to low'],
+    ['low', 'TCGplayer market: low to high'],
+    ['copies', 'Copies on hand']
+  ];
+  var NO_PRICE = 'No TCGplayer market price';
+  var FOOTNOTE = 'Prices are TCGplayer market prices, used as trade values. Store prices on other sites include platform fees and shipping.';
+
+  var CSS = `
+.dct{--t:.2s;--bg:#0d0d0d;--bg2:#111;--bg3:#191919;--b1:#1a1a1a;--b2:#111;display:block;max-width:100%;color:#fff;font-family:'Space Mono',monospace;font-size:12px;line-height:1.4;color-scheme:dark;-webkit-text-size-adjust:100%}
+.dct *,.dct *::before,.dct *::after{box-sizing:border-box;border-radius:0}
+.dct-fr{background:var(--bg);color:#fff;border-top:2px solid #fff;border-bottom:1px solid var(--b2)}
+.dct-hd{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;padding:14px 16px;border-bottom:1px solid #111}
+.dct-h{margin:0;font-family:'Bebas Neue',sans-serif;font-weight:400;font-size:30px;line-height:1;letter-spacing:.04em;color:#fff}
+.dct-st{margin:0;font-size:10px;color:rgba(255,255,255,.65)}
+.dct-msg{margin:0;padding:18px 16px;font-size:12px;color:rgba(255,255,255,.65);border-bottom:1px solid #111}
+.dct-out{padding:24px 16px;border-bottom:1px solid #111}
+.dct-out-t{margin:0 0 8px;font-family:'Bebas Neue',sans-serif;font-weight:400;font-size:26px;line-height:1.1;letter-spacing:.04em}
+.dct-out-p{margin:0 0 6px;font-size:12px;color:rgba(255,255,255,.65)}
+.dct-out-s{margin:0 0 14px;font-size:11px;color:rgba(255,255,255,.65)}
+.dct-tb{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;padding:12px 16px;border-bottom:1px solid #111}
+.dct-tb .dct-q{grid-column:1/-1}
+.dct input,.dct select,.dct button{font-family:'Space Mono',monospace;color:#fff;margin:0}
+.dct input,.dct select{width:100%;min-width:0;background:var(--bg2);border:1px solid var(--b1);padding:10px;font-size:16px;line-height:1.2}
+.dct input::placeholder{color:rgba(255,255,255,.4)}
+.dct button{cursor:pointer;background:var(--bg2);border:1px solid var(--b1)}
+.dct input:hover,.dct select:hover,.dct button:hover,.dct input:active,.dct select:active,.dct button:active{background:var(--bg3)}
+.dct input:focus-visible,.dct select:focus-visible,.dct button:focus-visible{outline:2px solid #fff;outline-offset:-2px}
+.dct-cr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 16px;border-bottom:1px solid #111;font-size:11px;color:rgba(255,255,255,.65)}
+.dct .dct-clr{background:none;border:0;padding:4px 0;font-size:11px;text-decoration:underline;color:#fff}
+.dct .dct-clr:hover,.dct .dct-clr:active{background:none;text-decoration:none}
+.dct-sc{max-height:560px;max-height:min(70vh,640px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:#111}
+.dct-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1px;background:#111}
+.dct-t{display:flex;flex-direction:column;gap:5px;min-width:0;padding:8px;background:var(--bg);border:1px solid var(--b1)}
+.dct-t:hover{border-color:#333;border-color:var(--c,#333)}
+.dct-t.dct-on,.dct-t.dct-on:hover{border-color:#fff;background:var(--bg3)}
+.dct-art{position:relative;width:100%;padding-top:140%;background:var(--bg2);border:1px solid var(--b1);overflow:hidden}
+.dct-art img{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain;display:block}
+.dct-tg{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:10px;color:rgba(255,255,255,.65)}
+.dct-r{border:1px solid #fff;color:#fff;padding:0 4px;font-weight:700;font-size:10px}
+.dct-n{font-size:12px;font-weight:700;overflow-wrap:anywhere}
+.dct-oh{font-size:11px;color:rgba(255,255,255,.65)}
+.dct-pr{font-size:11px;color:#fff}
+.dct-sp{display:grid;grid-template-columns:36px 1fr 36px;align-items:stretch;margin-top:auto;border:1px solid var(--b1)}
+.dct-sp button{height:36px;border:0;font-family:'Bebas Neue',sans-serif;font-size:22px;line-height:1;padding:0}
+.dct-sp button[aria-disabled="true"]{opacity:.35;cursor:default}
+.dct-sp button[aria-disabled="true"]:hover,.dct-sp button[aria-disabled="true"]:active{background:var(--bg2)}
+.dct-qn{display:flex;align-items:center;justify-content:center;font-family:'Bebas Neue',sans-serif;font-size:20px;background:var(--bg)}
+.dct-sel{padding:10px 16px;border-top:1px solid #fff;border-bottom:1px solid #111;background:var(--bg);display:flex;flex-wrap:wrap;gap:8px}
+.dct-sum{flex:1 1 100%;margin:0;font-size:12px;font-weight:700}
+.dct-sel button{padding:9px 12px;font-size:11px;font-weight:700}
+.dct-sel button[aria-disabled="true"]{opacity:.35;cursor:default}
+.dct-sel button[aria-disabled="true"]:hover,.dct-sel button[aria-disabled="true"]:active{background:var(--bg2)}
+.dct-note{flex:1 1 100%;margin:0;font-size:11px;color:rgba(255,255,255,.65)}
+.dct-fn{margin:0;padding:12px 16px;font-size:10px;color:rgba(255,255,255,.65)}
+.dct-hide{display:none!important}
+@media (prefers-reduced-motion:no-preference){.dct input,.dct select,.dct button,.dct-t{transition:background var(--t),border-color var(--t)}}
+`;
+
+  // The pick sheet in the print window: system fonts only, 4 x 6 in, 0.1 in margins.
+  var SHEET_CSS = `
+@page{size:4in 6in;margin:.1in}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helvetica,sans-serif}
+.sheet{width:3.8in;height:5.74in;padding-right:.1in;display:flex;flex-direction:column;overflow:hidden;background:#fff;break-after:page;page-break-after:always}
+.sheet:last-child{break-after:auto;page-break-after:auto}
+.ttl{flex:none;margin:0;padding-bottom:2pt;border-bottom:1.5pt solid #000;font:bold 15pt/1.15 Georgia,'Times New Roman',serif;overflow-wrap:anywhere}
+.meta{flex:none;display:flex;justify-content:space-between;align-items:flex-end;gap:6pt;padding:3pt 0;border-bottom:.5pt solid #000}
+.meta b{font-size:11pt}
+.meta .r{font-size:8pt;text-align:right}
+.rows{flex:1 1 auto;min-height:0;overflow:hidden}
+.row{display:flex;gap:4pt;align-items:flex-start;padding:3pt 0;border-bottom:1px dotted #000}
+.tick{flex:none;width:9pt;height:9pt;margin-top:1pt;border:.75pt solid #000}
+.q{flex:none;width:22pt;font:bold 9pt 'Courier New',Courier,monospace}
+.nm{flex:1 1 auto;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.nm small{display:block;font:normal 7.5pt 'Courier New',Courier,monospace;color:#444}
+.pr{flex:none;width:78pt;text-align:right;font:bold 7.5pt 'Courier New',Courier,monospace}
+.foot{flex:none;padding-top:4pt}
+.tot{font-weight:bold;font-size:10pt}
+.note{font-size:7.5pt}
+.fl{margin-top:2pt;font-size:7pt;color:#444}
+@media screen{body{background:#ddd;padding:12px}.sheet{margin:0 auto 12px;outline:1px solid #999}}
+`;
+
+  var script = document.currentScript;
+
+  // ---- small helpers ----
+  function money(cents) { return '$' + (cents / 100).toFixed(2); }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function norm(s) { return String(s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+  var collator = typeof Intl !== 'undefined' && Intl.Collator ? new Intl.Collator('en', { numeric: true, sensitivity: 'base' }) : null;
+  function cmpText(a, b) { return collator ? collator.compare(a, b) : cmp(a.toLowerCase(), b.toLowerCase()); }
+  function plain(s) { return String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, ''); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function reduced() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+
+  // Relative addresses (the preview page's sample.json) only work on github.io, localhost or a local file.
+  function srcOk(src) {
+    if (/^https:\/\//i.test(src)) return true;
+    if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.slice(0, 2) === '//') return false;
+    var h = location.hostname;
+    return !h || h === 'localhost' || h === '127.0.0.1' || h === 'github.io' || h.slice(-10) === '.github.io';
+  }
+  // data-timeout is for tests only and is honoured on the preview page, localhost or a local file.
+  function testTimeoutOk() {
+    var p = location.pathname || '';
+    var h = location.hostname;
+    return /\/Trade\/(index\.html)?$/.test(p) || location.protocol === 'file:' || h === 'localhost' || h === '127.0.0.1';
+  }
+
+  // Rebuild the list from allowed fields only; anything unexpected (stores included) is dropped.
+  function clean(data) {
+    var out = [], seen = {};
+    var list = data && Array.isArray(data.cards) ? data.cards : [];
+    for (var i = 0; i < list.length && out.length < MAX_CARDS; i++) {
+      var c = list[i];
+      if (!c || typeof c.code !== 'string' || !/^[A-Z0-9-]{3,31}$/.test(c.code) || typeof c.name !== 'string') continue;
+      if (seen[c.code]) continue;
+      var name = plain(c.name).slice(0, 120);
+      if (!name) continue;
+      seen[c.code] = 1;
+      var dash = c.code.indexOf('-');
+      var cnt = c.count;
+      var mk = c.market;
+      out.push({
+        code: c.code,
+        key: norm(c.code),
+        num: dash >= 0 ? norm(c.code.slice(dash + 1)) : '',
+        name: name,
+        lname: name.toLowerCase(),
+        rarity: typeof c.rarity === 'string' && /^[A-Z]{1,5}$/.test(c.rarity) ? c.rarity : '',
+        colour: Object.prototype.hasOwnProperty.call(COLOURS, c.colour) ? c.colour : '',
+        set: typeof c.set === 'string' && /^[A-Z0-9]{2,10}$/.test(c.set) ? c.set : '',
+        count: typeof cnt === 'number' && Math.floor(cnt) === cnt && cnt >= 1 && cnt <= 999 ? cnt : 1,
+        market: typeof mk === 'number' && Math.floor(mk) === mk && mk >= 1 && mk <= 10000000 ? mk : null
+      });
+    }
+    return out;
+  }
+
+  function ago(at) {
+    var mins = Math.round((Date.now() - at) / 60000);
+    if (!(at > 0) || mins > 180) return 'Checked a while ago';
+    if (mins < 2) return 'Checked just now';
+    if (mins < 60) return 'Checked ' + mins + ' min ago';
+    return 'Checked ' + Math.round(mins / 60) + ' h ago';
+  }
+  function rarityRank(r) { return !r ? -2 : Object.prototype.hasOwnProperty.call(TIER, r) ? TIER[r] : -1; }
+
+  function priceText(c) { return c.market ? 'TCGplayer market ' + money(c.market) : NO_PRICE; }
+  function rowPrice(r) { return r.market ? 'TCGplayer market ' + money(r.market) : NO_PRICE; }
+
+  function whenText(d) {
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function fileStamp(d) {
+    return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' + pad2(d.getHours()) + pad2(d.getMinutes());
+  }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+
+  // ---- the pick sheet: totals shared by print and PNG ----
+  function totals(rows) {
+    var picked = 0, total = 0, nomkt = 0;
+    rows.forEach(function (r) {
+      picked += r.qty;
+      if (r.market) total += r.market * r.qty; else nomkt += r.qty;
+    });
+    return { picked: picked, total: total, nomkt: nomkt };
+  }
+  function totalLine(t) { return 'TCGplayer market total ' + money(t.total); }
+  function noteLine(t) { return t.nomkt ? plural(t.nomkt, 'card', 'cards') + ' without a market price counted as $0.00' : ''; }
+  var SHEET_FOOT = 'Prices are TCGplayer market prices.';
+
+  // Print: one real-layout document in a new window. Rows that do not fit go on further pages (measured, not guessed).
+  function printSheet(w, title, rows, d) {
+    var doc = w.document;
+    doc.open();
+    doc.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pick sheet</title><style>' + SHEET_CSS + '</style></head><body></body></html>');
+    doc.close();
+    function pe(tag, cls, text) {
+      var n = doc.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    }
+    var t = totals(rows);
+    var when = whenText(d) + ' \u00b7 ' + plural(t.picked, 'card', 'cards');
+    var sheets = [];
+    function newSheet() {
+      var s = pe('div', 'sheet');
+      s.appendChild(pe('h1', 'ttl', title));
+      var m = pe('div', 'meta');
+      m.appendChild(pe('b', null, 'Pick list'));
+      var r = pe('div', 'r');
+      r.appendChild(pe('div', null, when));
+      var pg = pe('div', 'pg', 'Page 1 of 1');
+      r.appendChild(pg);
+      m.appendChild(r);
+      s.appendChild(m);
+      var rw = pe('div', 'rows');
+      s.appendChild(rw);
+      s.__rows = rw; s.__pg = pg;
+      doc.body.appendChild(s);
+      sheets.push(s);
+      return s;
+    }
+    function makeRow(r) {
+      var row = pe('div', 'row');
+      row.appendChild(pe('span', 'tick', ''));
+      row.appendChild(pe('span', 'q', '\u00d7' + r.qty));
+      var nm = pe('div', 'nm', r.name);
+      nm.appendChild(pe('small', null, r.code));
+      row.appendChild(nm);
+      row.appendChild(pe('div', 'pr', rowPrice(r)));
+      return row;
+    }
+    function over(s) { return s.__rows.scrollHeight > s.__rows.clientHeight + 1; }
+    var cur = newSheet();
+    rows.forEach(function (r) {
+      var row = makeRow(r);
+      cur.__rows.appendChild(row);
+      if (over(cur) && cur.__rows.children.length > 1) {
+        cur.__rows.removeChild(row);
+        cur = newSheet();
+        cur.__rows.appendChild(row);
+      }
+    });
+    var foot = pe('div', 'foot');
+    foot.appendChild(pe('div', 'tot', totalLine(t)));
+    if (t.nomkt) foot.appendChild(pe('div', 'note', noteLine(t)));
+    foot.appendChild(pe('div', 'fl', SHEET_FOOT));
+    cur.appendChild(foot);
+    var guard = 0;
+    while (over(cur) && cur.__rows.children.length > 1 && ++guard < 500) {
+      cur.removeChild(foot);
+      var last = cur.__rows.lastChild;
+      cur.__rows.removeChild(last);
+      cur = newSheet();
+      cur.__rows.appendChild(last);
+      cur.appendChild(foot);
+    }
+    sheets.forEach(function (s, i) { s.__pg.textContent = 'Page ' + (i + 1) + ' of ' + sheets.length; });
+    var go = function () { try { w.focus(); w.print(); } catch (e) {} };
+    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { w.setTimeout(go, 150); }, function () { w.setTimeout(go, 300); });
+    else w.setTimeout(go, 300);
+  }
+
+  // PNG: 4 x 6 in at 203 dpi (the label printer), laid out with canvas measureText. -> array of canvases
+  function pngPages(title, rows, d) {
+    var DPI = 203, P = DPI / 72;
+    var W = Math.round(4 * DPI), H = Math.round(6 * DPI);
+    var M = Math.round(0.1 * DPI);
+    var left = M, right = W - M - M, cw = right - left;
+    var top = M, bottom = M + Math.round(5.74 * DPI);
+    var SANS = 'Arial, Helvetica, sans-serif', SERIF = 'Georgia, "Times New Roman", serif', MONO = '"Courier New", Courier, monospace';
+    function font(pt, weight, fam) { return weight + ' ' + (pt * P).toFixed(2) + 'px ' + fam; }
+    var t = totals(rows);
+    var when = whenText(d) + ' \u00b7 ' + plural(t.picked, 'card', 'cards');
+
+    var probe = document.createElement('canvas').getContext('2d');
+
+    function wrap(ctx, text, maxW, maxLines) {
+      var words = text.split(/\s+/).filter(Boolean), lines = [], line = '';
+      function pushPiece(word) {
+        // hard split a word that is wider than the line
+        var chunk = '';
+        for (var i = 0; i < word.length; i++) {
+          if (ctx.measureText(chunk + word[i]).width > maxW && chunk) { lines.push(chunk); chunk = ''; }
+          chunk += word[i];
+        }
+        line = chunk;
+      }
+      words.forEach(function (w) {
+        var trial = line ? line + ' ' + w : w;
+        if (ctx.measureText(trial).width <= maxW) { line = trial; return; }
+        if (line) lines.push(line);
+        line = '';
+        if (ctx.measureText(w).width > maxW) pushPiece(w); else line = w;
+      });
+      if (line || !lines.length) lines.push(line);
+      if (lines.length > maxLines) {
+        lines = lines.slice(0, maxLines);
+        var s = lines[maxLines - 1];
+        while (s && ctx.measureText(s + '\u2026').width > maxW) s = s.slice(0, -1);
+        lines[maxLines - 1] = s.replace(/\s+$/, '') + '\u2026';
+      }
+      return lines;
+    }
+
+    // geometry shared by measuring and drawing
+    var boxS = 9 * P, qtyX = left + boxS + 4 * P, qtyW = 22 * P, nameX = qtyX + qtyW + 4 * P;
+    var prW = 78 * P, prRight = right, nameW = prRight - prW - 4 * P - nameX;
+    var nameLH = 9 * 1.25 * P, codeLH = 7.5 * 1.25 * P, prLH = 7.5 * 1.25 * P, rowPad = 3 * P;
+
+    probe.font = font(15, 'bold', SERIF);
+    var titleLines = wrap(probe, title, cw, 2);
+    var titleLH = 15 * 1.15 * P;
+    var headH = titleLines.length * titleLH + 2 * P + 1.5 * P;
+    var metaLH = 8 * 1.25 * P;
+    var metaH = 3 * P + Math.max(11 * 1.25 * P, 2 * metaLH) + 3 * P + 0.5 * P;
+
+    var items = rows.map(function (r) {
+      probe.font = font(9, 600, SANS);
+      var nl = wrap(probe, r.name, nameW, 2);
+      probe.font = font(7.5, 'bold', MONO);
+      var pl = wrap(probe, rowPrice(r), prW, 3);
+      var h = rowPad * 2 + Math.max(nl.length * nameLH + codeLH, pl.length * prLH, boxS + P) + 2;
+      return { r: r, nl: nl, pl: pl, h: h };
+    });
+    var footLines = [totalLine(t)];
+    var noteTxt = noteLine(t);
+    var footH = 4 * P + 10 * 1.25 * P + (noteTxt ? 7.5 * 1.25 * P : 0) + 2 * P + 7 * 1.25 * P;
+    var bodyTop = top + headH + metaH;
+
+    var pages = [[]], y = bodyTop;
+    items.forEach(function (it) {
+      if (y + it.h > bottom && pages[pages.length - 1].length) { pages.push([]); y = bodyTop; }
+      pages[pages.length - 1].push(it);
+      y += it.h;
+    });
+    var guard = 0;
+    while (y + footH > bottom && pages[pages.length - 1].length > 1 && ++guard < 500) {
+      var moved = pages[pages.length - 1].pop();
+      y -= moved.h;
+      pages.push([moved]);
+      y = bodyTop + moved.h;
+    }
+
+    return pages.map(function (page, pi) {
+      var cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      var ctx = cv.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#000'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+      var yy = top;
+      ctx.font = font(15, 'bold', SERIF);
+      titleLines.forEach(function (ln) { ctx.fillText(ln, left, yy); yy += titleLH; });
+      yy += 2 * P;
+      ctx.fillRect(left, yy, cw, Math.max(1, Math.round(1.5 * P)));
+      yy += 1.5 * P + 3 * P;
+      ctx.font = font(11, 'bold', SANS);
+      ctx.fillText('Pick list', left, yy + (Math.max(11 * 1.25 * P, 2 * metaLH) - 11 * 1.25 * P));
+      ctx.font = font(8, 'normal', SANS);
+      ctx.textAlign = 'right';
+      ctx.fillText(when, right, yy);
+      ctx.fillText('Page ' + (pi + 1) + ' of ' + pages.length, right, yy + metaLH);
+      ctx.textAlign = 'left';
+      yy += Math.max(11 * 1.25 * P, 2 * metaLH) + 3 * P;
+      ctx.fillRect(left, yy, cw, Math.max(1, Math.round(0.5 * P)));
+      yy = bodyTop;
+      page.forEach(function (it) {
+        var ry = yy + rowPad;
+        ctx.lineWidth = Math.max(1, Math.round(0.75 * P));
+        ctx.strokeStyle = '#000';
+        ctx.strokeRect(left + ctx.lineWidth / 2, ry + P + ctx.lineWidth / 2, boxS - ctx.lineWidth, boxS - ctx.lineWidth);
+        ctx.font = font(9, 'bold', MONO);
+        ctx.fillText('\u00d7' + it.r.qty, qtyX, ry);
+        ctx.font = font(9, 600, SANS);
+        it.nl.forEach(function (ln, i) { ctx.fillText(ln, nameX, ry + i * nameLH); });
+        ctx.font = font(7.5, 'normal', MONO);
+        ctx.fillStyle = '#444';
+        ctx.fillText(it.r.code, nameX, ry + it.nl.length * nameLH);
+        ctx.fillStyle = '#000';
+        ctx.font = font(7.5, 'bold', MONO);
+        ctx.textAlign = 'right';
+        it.pl.forEach(function (ln, i) { ctx.fillText(ln, prRight, ry + i * prLH); });
+        ctx.textAlign = 'left';
+        // dotted divider
+        ctx.setLineDash([2, 3]);
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(left, yy + it.h - 1); ctx.lineTo(right, yy + it.h - 1); ctx.stroke();
+        ctx.setLineDash([]);
+        yy += it.h;
+      });
+      if (pi === pages.length - 1) {
+        var fy = yy + 4 * P;
+        ctx.font = font(10, 'bold', SANS);
+        ctx.fillText(footLines[0], left, fy);
+        fy += 10 * 1.25 * P;
+        if (noteTxt) { ctx.font = font(7.5, 'normal', SANS); ctx.fillText(noteTxt, left, fy); fy += 7.5 * 1.25 * P; }
+        fy += 2 * P;
+        ctx.font = font(7, 'normal', SANS);
+        ctx.fillStyle = '#444';
+        ctx.fillText(SHEET_FOOT, left, fy);
+        ctx.fillStyle = '#000';
+      }
+      return cv;
+    });
+  }
+
+  function mount() {
+    if (!document.getElementById('dct-fonts')) {
+      var l = document.createElement('link');
+      l.id = 'dct-fonts'; l.rel = 'stylesheet'; l.href = FONTS;
+      document.head.appendChild(l);
+    }
+    if (!document.getElementById('dct-style')) {
+      var s = document.createElement('style');
+      s.id = 'dct-style'; s.textContent = CSS;
+      document.head.appendChild(s);
+    }
+
+    var root = document.getElementById('dc-trade');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'dc-trade';
+      if (script && script.parentNode) script.parentNode.insertBefore(root, script.nextSibling);
+      else document.body.appendChild(root);
+    }
+    if (root.getAttribute('data-dct') === '1') return;
+    root.setAttribute('data-dct', '1');
+    var SRC = root.getAttribute('data-src') || (script && script.getAttribute('data-src')) || '';
+    var TITLE = plain(root.getAttribute('data-title') || (script && script.getAttribute('data-title')) || '').trim().slice(0, 40) || DEFAULT_TITLE;
+    var limit = TIMEOUT;
+    if (testTimeoutOk()) {
+      var dt = parseInt(root.getAttribute('data-timeout'), 10);
+      if (dt > 0 && dt < 600000) limit = dt;
+    }
+    root.className = 'dct';
+
+    // ---- static shell ----
+    var frame = el('section', 'dct-fr');
+    frame.setAttribute('aria-labelledby', 'dct-h');
+    var hd = el('div', 'dct-hd');
+    var h = el('h3', 'dct-h', 'Trade list'); h.id = 'dct-h';
+    var stamp = el('p', 'dct-st', '');
+    hd.appendChild(h); hd.appendChild(stamp);
+    frame.appendChild(hd);
+
+    var msg = el('p', 'dct-msg', 'Loading the trade list...');
+    msg.setAttribute('role', 'status');
+    frame.appendChild(msg);
+
+    var out = el('div', 'dct-out dct-hide');
+    out.setAttribute('role', 'alert');
+    var outT = el('h4', 'dct-out-t', 'The trade list is offline for a moment');
+    var outP = el('p', 'dct-out-p', 'It will come back by itself. You can also try again now.');
+    var outS = el('p', 'dct-out-s', '');
+    outS.setAttribute('role', 'status');
+    var retryBtn = el('button', null, 'Try again now'); retryBtn.type = 'button';
+    out.appendChild(outT); out.appendChild(outP); out.appendChild(outS); out.appendChild(retryBtn);
+    frame.appendChild(out);
+
+    var listWrap = el('div', 'dct-hide');
+    frame.appendChild(listWrap);
+    root.appendChild(frame);
+
+    // ---- loading, outage and retry ----
+    var state = 'loading', gen = 0, ctrl = null, loadTimer = null, retryTimer = null, tick = null;
+    var fails = 0, firstFail = 0, nextAt = 0, waiting = false, built = false;
+    var cards = [];
+    var ui = null;
+
+    function stopTimers() {
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      if (tick) { clearInterval(tick); tick = null; }
+    }
+    function showStatus() {
+      var s = Math.max(0, Math.ceil((nextAt - Date.now()) / 1000));
+      outS.textContent = 'Trying again in ' + s + ' s';
+    }
+    function showOutage() {
+      state = 'outage';
+      msg.className = 'dct-msg dct-hide';
+      out.className = 'dct-out';
+      listWrap.className = 'dct-hide';
+      var long = firstFail && Date.now() - firstFail >= GIVE_UP;
+      outP.textContent = long ? 'The trade list is still offline. Please check back later.' : 'It will come back by itself. You can also try again now.';
+    }
+    function outage() {
+      stopTimers();
+      fails++;
+      if (!firstFail) firstFail = Date.now();
+      showOutage();
+      var delay = RETRY[Math.min(fails - 1, RETRY.length - 1)] * 1000;
+      nextAt = Date.now() + delay;
+      showStatus();
+      if (document.hidden) { waiting = true; return; }
+      waiting = false;
+      retryTimer = setTimeout(function () {
+        retryTimer = null;
+        if (document.hidden) { waiting = true; return; }
+        attempt();
+      }, delay);
+      tick = setInterval(showStatus, reduced() ? 5000 : 1000);
+    }
+
+    function accept(data) {
+      if (!data || typeof data !== 'object' || data.v !== 1 || !Array.isArray(data.cards)) return false;
+      if (typeof data.at !== 'number' || !(data.at >= 0)) return false;
+      var list = clean(data);
+      if (data.cards.length && !list.length) return false;
+      if (!list.length && !(data.at > 0)) return false;
+      stopTimers();
+      state = 'ok'; waiting = false;
+      out.className = 'dct-out dct-hide';
+      var st = ago(data.at);
+      if (data.at > 0 && Date.now() - data.at > STALE) st += ' \u00b7 This list may be out of date.';
+      stamp.textContent = st;
+      if (!list.length) {
+        msg.className = 'dct-msg';
+        msg.textContent = 'Nothing is in the trade list right now. Check back soon.';
+        return true;
+      }
+      msg.className = 'dct-msg dct-hide';
+      cards = list;
+      if (!built) { built = true; ui = buildList(); }
+      listWrap.className = '';
+      ui.render();
+      return true;
+    }
+
+    function attempt() {
+      stopTimers();
+      var my = ++gen;
+      if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+      if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+      var c = window.AbortController ? new AbortController() : null;
+      ctrl = c;
+      state = 'loading'; waiting = false;
+      outS.textContent = 'Trying now...';
+      var done = false;
+      function finish(fn) {
+        if (done || my !== gen) return;
+        done = true;
+        if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+        fn();
+      }
+      loadTimer = setTimeout(function () {
+        if (c) { try { c.abort(); } catch (e) {} }
+        finish(outage);
+      }, limit);
+      var opts = { credentials: 'omit', cache: 'no-store' };
+      if (c) opts.signal = c.signal;
+      var p;
+      try {
+        p = fetch(SRC, opts).then(function (r) {
+          if (!r.ok) throw new Error('status');
+          return r.json();
+        });
+      } catch (e) { finish(outage); return; }
+      p.then(function (data) {
+        finish(function () {
+          var ok = false;
+          try { ok = accept(data); } catch (e) { ok = false; }
+          if (!ok) outage();
+        });
+      }, function () { finish(outage); });
+    }
+
+    retryBtn.addEventListener('click', function () {
+      fails = 0;
+      attempt();
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (state !== 'outage') return;
+      if (document.hidden) {
+        stopTimers(); waiting = true;
+      } else if (waiting) {
+        waiting = false;
+        attempt();
+      }
+    });
+
+    // ---- the list, built once ----
+    function buildList() {
+      var picks = {};
+      var current = [], shown = 0;
+
+      function sel(label, first) {
+        var n = el('select'); n.setAttribute('aria-label', label);
+        var o = el('option', null, first); o.value = ''; n.appendChild(o);
+        return n;
+      }
+      function opt(n, value, label) { var o = el('option', null, label); o.value = value; n.appendChild(o); }
+
+      var tb = el('div', 'dct-tb');
+      var q = el('input', 'dct-q'); q.type = 'search'; q.placeholder = 'Search name or card number';
+      q.setAttribute('aria-label', 'Search name or card number'); q.autocomplete = 'off';
+      var setSel = sel('Set', 'All sets'), raritySel = sel('Rarity', 'All rarities'), colourSel = sel('Colour', 'All colours');
+      var sortSel = el('select'); sortSel.setAttribute('aria-label', 'Sort');
+      SORTS.forEach(function (x) { opt(sortSel, x[0], x[1]); });
+      tb.appendChild(q); tb.appendChild(setSel); tb.appendChild(raritySel); tb.appendChild(colourSel); tb.appendChild(sortSel);
+      listWrap.appendChild(tb);
+
+      var cr = el('div', 'dct-cr');
+      var count = el('span', null, ''); count.setAttribute('role', 'status');
+      var clear = el('button', 'dct-clr dct-hide', 'Clear filters'); clear.type = 'button';
+      cr.appendChild(count); cr.appendChild(clear);
+      listWrap.appendChild(cr);
+
+      var empty = el('p', 'dct-msg dct-hide', 'No card matches. Clear the filters to see everything.');
+      listWrap.appendChild(empty);
+      var box = el('div', 'dct-sc');
+      var grid = el('div', 'dct-g');
+      box.appendChild(grid);
+      listWrap.appendChild(box);
+
+      var bar = el('div', 'dct-sel');
+      var sum = el('p', 'dct-sum', ''); sum.setAttribute('role', 'status');
+      var clearPicks = el('button', null, 'Clear picks'); clearPicks.type = 'button';
+      var printBtn = el('button', null, 'Print pick sheet'); printBtn.type = 'button';
+      var dlBtn = el('button', null, 'Download pick sheet (PNG)'); dlBtn.type = 'button';
+      var note = el('p', 'dct-note dct-hide', '');
+      bar.appendChild(sum); bar.appendChild(clearPicks); bar.appendChild(printBtn); bar.appendChild(dlBtn); bar.appendChild(note);
+      listWrap.appendChild(bar);
+      listWrap.appendChild(el('p', 'dct-fn', FOOTNOTE));
+
+      // filter menus: only values present
+      var sets = {}, rars = {}, cols = {};
+      cards.forEach(function (c) { if (c.set) sets[c.set] = 1; if (c.rarity) rars[c.rarity] = 1; if (c.colour) cols[c.colour] = 1; });
+      Object.keys(sets).sort(cmpText).forEach(function (v) { opt(setSel, v, v); });
+      RARITIES.slice().reverse().concat(Object.keys(rars).filter(function (r) { return RARITIES.indexOf(r) < 0; }).sort())
+        .forEach(function (v) { if (rars[v]) opt(raritySel, v, v); });
+      COLOUR_ORDER.forEach(function (v) { if (cols[v]) opt(colourSel, v, v); });
+
+      function art(code) {
+        var img = el('img'); img.decoding = 'async'; img.alt = ''; img.loading = 'lazy';
+        // The official site's names carry a leading E (SOUL-011 is ESOUL-011): ask for that name first, then the plain code.
+        var urls = code.charAt(0) === 'E' ? [code] : ['E' + code, code];
+        var at = 0;
+        var artUrl = function (cd) { return ART + encodeURIComponent(cd) + '.png?src=official'; };
+        img.onerror = function () {
+          at++;
+          if (at < urls.length) { img.src = artUrl(urls[at]); return; }
+          if (img.parentNode) img.parentNode.removeChild(img);
+        };
+        img.src = artUrl(urls[0]);
+        return img;
+      }
+
+      function setBtn(b, off) { b.setAttribute('aria-disabled', off ? 'true' : 'false'); }
+      function isOff(b) { return b.getAttribute('aria-disabled') === 'true'; }
+
+      function refreshTile(t) {
+        var c = t.__c, n = picks[c.code] || 0;
+        t.__qn.textContent = String(n);
+        t.className = 'dct-t' + (n > 0 ? ' dct-on' : '');
+        setBtn(t.__minus, n <= 0);
+        setBtn(t.__plus, n >= c.count);
+      }
+      function tile(c) {
+        var t = el('article', 'dct-t');
+        t.__c = c;
+        t.setAttribute('data-code', c.code);
+        if (c.colour) t.style.setProperty('--c', COLOURS[c.colour]);
+        var a = el('div', 'dct-art'); a.appendChild(art(c.code));
+        var tg = el('div', 'dct-tg');
+        tg.appendChild(el('span', 'dct-cd', c.code));
+        if (c.rarity) tg.appendChild(el('span', 'dct-r', c.rarity));
+        var sp = el('div', 'dct-sp');
+        var minus = el('button', null, '\u2212'); minus.type = 'button'; minus.setAttribute('data-act', '-');
+        minus.setAttribute('aria-label', 'Remove one ' + c.name);
+        var plus = el('button', null, '+'); plus.type = 'button'; plus.setAttribute('data-act', '+');
+        plus.setAttribute('aria-label', 'Add one ' + c.name);
+        var qn = el('span', 'dct-qn', '0'); qn.setAttribute('aria-live', 'polite');
+        sp.appendChild(minus); sp.appendChild(qn); sp.appendChild(plus);
+        t.appendChild(a); t.appendChild(tg);
+        t.appendChild(el('div', 'dct-n', c.name));
+        t.appendChild(el('div', 'dct-oh', 'On hand: ' + c.count));
+        t.appendChild(el('div', 'dct-pr', priceText(c)));
+        t.appendChild(sp);
+        t.__minus = minus; t.__plus = plus; t.__qn = qn;
+        refreshTile(t);
+        return t;
+      }
+
+      function pickRows() {
+        return cards.filter(function (c) { return picks[c.code] > 0; })
+          .sort(function (a, b) { return cmpText(a.code, b.code) || cmp(a.code, b.code); })
+          .map(function (c) { return { code: c.code, name: c.name, qty: picks[c.code], market: c.market }; });
+      }
+      function refreshBar() {
+        var t = totals(pickRows());
+        if (!t.picked) {
+          sum.textContent = 'No cards picked yet';
+        } else {
+          var s = plural(t.picked, 'card', 'cards') + ' picked \u00b7 ' + totalLine(t);
+          if (t.nomkt) s += ' \u00b7 ' + t.nomkt + ' without a market price';
+          sum.textContent = s;
+        }
+        setBtn(clearPicks, !t.picked); setBtn(printBtn, !t.picked); setBtn(dlBtn, !t.picked);
+      }
+      function setNote(text) { note.textContent = text; note.className = text ? 'dct-note' : 'dct-note dct-hide'; }
+
+      grid.addEventListener('click', function (e) {
+        var b = e.target && e.target.closest ? e.target.closest('button[data-act]') : null;
+        if (!b || isOff(b)) return;
+        var t = b.closest('.dct-t');
+        if (!t || !t.__c) return;
+        var c = t.__c, n = picks[c.code] || 0;
+        n += b.getAttribute('data-act') === '+' ? 1 : -1;
+        n = Math.max(0, Math.min(c.count, n));
+        if (n) picks[c.code] = n; else delete picks[c.code];
+        refreshTile(t);
+        setNote('');
+        refreshBar();
+      });
+      clearPicks.addEventListener('click', function () {
+        if (isOff(clearPicks)) return;
+        picks = {};
+        Array.prototype.forEach.call(grid.children, refreshTile);
+        setNote('');
+        refreshBar();
+      });
+
+      printBtn.addEventListener('click', function () {
+        if (isOff(printBtn)) return;
+        // Open the window now, inside the click, so the browser does not take it for a pop-up.
+        var w = null;
+        try { w = window.open('', '_blank'); } catch (e) { w = null; }
+        if (!w) { setNote('Your browser blocked the print window. Allow pop-ups for this site, or use Download.'); return; }
+        setNote('');
+        try { printSheet(w, TITLE, pickRows(), new Date()); } catch (e) { try { w.close(); } catch (e2) {} setNote('The pick sheet could not be made. Try Download instead.'); }
+      });
+      dlBtn.addEventListener('click', function () {
+        if (isOff(dlBtn)) return;
+        var d = new Date();
+        var pages;
+        try { pages = pngPages(TITLE, pickRows(), d); } catch (e) { setNote('The pick sheet could not be made.'); return; }
+        setNote('');
+        var base = 'trade-pick-sheet-' + fileStamp(d);
+        pages.forEach(function (cv, i) {
+          setTimeout(function () {
+            cv.toBlob(function (blob) {
+              if (!blob) return;
+              var url = URL.createObjectURL(blob);
+              var a = document.createElement('a');
+              a.href = url;
+              a.download = base + (pages.length > 1 ? '-p' + (i + 1) : '') + '.png';
+              a.style.display = 'none';
+              root.appendChild(a);
+              a.click();
+              root.removeChild(a);
+              setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+            }, 'image/png');
+          }, i * 500);
+        });
+      });
+
+      // The list scrolls inside its own box; the next cards are added as the reader nears the bottom.
+      function fill() {
+        var guard = 0;
+        do {
+          current.slice(shown, shown + PAGE).forEach(function (c) { grid.appendChild(tile(c)); });
+          shown = Math.min(current.length, shown + PAGE);
+        } while (shown < current.length && box.scrollHeight - box.scrollTop - box.clientHeight < 600 && ++guard < 50);
+      }
+      box.addEventListener('scroll', function () {
+        if (shown < current.length && box.scrollHeight - box.scrollTop - box.clientHeight < 600) fill();
+      });
+
+      function matches(c, text, ntext, tokens) {
+        if (!text) return true;
+        if (c.lname.indexOf(text) >= 0) return true;
+        if (ntext && (c.key.indexOf(ntext) >= 0 || c.num.indexOf(ntext) >= 0)) return true;
+        var hay = c.lname + ' ' + c.code.toLowerCase() + ' ' + c.key + ' ' + c.num;
+        return tokens.length > 1 && tokens.every(function (t) { return hay.indexOf(t) >= 0; });
+      }
+      function sorter(mode) {
+        function mk(a, b, dir) {
+          if (a.market == null && b.market == null) return 0;
+          if (a.market == null) return 1;
+          if (b.market == null) return -1;
+          return dir * (a.market - b.market);
+        }
+        return function (a, b) {
+          var r = 0;
+          if (mode === 'name') r = cmpText(a.name, b.name);
+          else if (mode === 'rarity') r = rarityRank(b.rarity) - rarityRank(a.rarity);
+          else if (mode === 'high') r = mk(a, b, -1);
+          else if (mode === 'low') r = mk(a, b, 1);
+          else if (mode === 'copies') r = b.count - a.count;
+          return r || cmpText(a.code, b.code) || cmp(a.code, b.code);
+        };
+      }
+      function render() {
+        var text = q.value.trim().toLowerCase();
+        var ntext = norm(text);
+        var tokens = text.split(/\s+/).filter(Boolean).map(function (t) { return norm(t) || t; });
+        var se = setSel.value, ra = raritySel.value, co = colourSel.value;
+        var list = cards.filter(function (c) {
+          if (se && c.set !== se) return false;
+          if (ra && c.rarity !== ra) return false;
+          if (co && c.colour !== co) return false;
+          return matches(c, text, ntext, tokens);
+        });
+        list.sort(sorter(sortSel.value));
+        count.textContent = list.length + ' of ' + cards.length + ' cards';
+        clear.className = 'dct-clr' + (text || se || ra || co ? '' : ' dct-hide');
+        while (grid.firstChild) grid.removeChild(grid.firstChild);
+        current = list; shown = 0; box.scrollTop = 0;
+        fill();
+        box.className = 'dct-sc' + (list.length ? '' : ' dct-hide');
+        empty.className = 'dct-msg' + (list.length ? ' dct-hide' : '');
+        refreshBar();
+      }
+      q.addEventListener('input', render);
+      [setSel, raritySel, colourSel, sortSel].forEach(function (n) { n.addEventListener('change', render); });
+      clear.addEventListener('click', function () {
+        q.value = ''; setSel.value = ''; raritySel.value = ''; colourSel.value = '';
+        render();
+      });
+      return { render: render };
+    }
+
+    if (!SRC || !srcOk(SRC)) {
+      msg.textContent = 'The trade list is not set up yet.';
+      return;
+    }
+    attempt();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
+  else mount();
+})();
