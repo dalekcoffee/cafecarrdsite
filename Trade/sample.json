@@ -621,5 +621,204 @@
    "count": 4,
    "market": 1097
   }
+ ],
+ "need": [
+  {
+   "code": "EBP01-002",
+   "name": "Foxparks",
+   "rarity": "C",
+   "colour": "Red",
+   "set": "EBP01",
+   "market": 25
+  },
+  {
+   "code": "EBP01-005",
+   "name": "Pengullet",
+   "rarity": "U",
+   "colour": "Blue",
+   "set": "EBP01",
+   "market": 40
+  },
+  {
+   "code": "EBP01-008",
+   "name": "Depresso",
+   "rarity": "R",
+   "colour": "Green",
+   "set": "EBP01",
+   "market": 75
+  },
+  {
+   "code": "EBP01-011",
+   "name": "Lifmunk",
+   "rarity": "RR",
+   "colour": "Purple",
+   "set": "EBP01",
+   "market": 120
+  },
+  {
+   "code": "EBP01-014",
+   "name": "Tanzee",
+   "rarity": "SR",
+   "colour": "Colorless",
+   "set": "EBP01"
+  },
+  {
+   "code": "EBP01-017",
+   "name": "Daedream",
+   "rarity": "SP",
+   "colour": "Red",
+   "set": "EBP01",
+   "market": 450
+  },
+  {
+   "code": "EBP01-020",
+   "name": "Rooby",
+   "rarity": "OSR",
+   "colour": "Blue",
+   "set": "EBP01",
+   "market": 900
+  },
+  {
+   "code": "EBP01-023",
+   "name": "Direhowl",
+   "rarity": "C",
+   "colour": "Green",
+   "set": "EBP01",
+   "market": 35
+  },
+  {
+   "code": "EBP01-026",
+   "name": "Nitewing",
+   "rarity": "U",
+   "colour": "Purple",
+   "set": "EBP01",
+   "market": 60
+  },
+  {
+   "code": "EBP01-029",
+   "name": "Eikthyrdeer",
+   "rarity": "R",
+   "colour": "Colorless",
+   "set": "EBP01",
+   "market": 150
+  },
+  {
+   "code": "EBP01-032",
+   "name": "Gumoss",
+   "rarity": "C",
+   "colour": "Red",
+   "set": "EBP01",
+   "market": 2200
+  },
+  {
+   "code": "EBP01-035",
+   "name": "Mossanda",
+   "rarity": "U",
+   "colour": "Blue",
+   "set": "EBP01"
+  },
+  {
+   "code": "EBP01-038",
+   "name": "Univolt",
+   "rarity": "R",
+   "colour": "Green",
+   "set": "EBP01",
+   "market": 95
+  },
+  {
+   "code": "EBP01-041",
+   "name": "Dumud",
+   "rarity": "RR",
+   "colour": "Purple",
+   "set": "EBP01",
+   "market": 25
+  },
+  {
+   "code": "EBP02-002",
+   "name": "Fuack",
+   "rarity": "SR",
+   "colour": "Colorless",
+   "set": "EBP02",
+   "market": 40
+  },
+  {
+   "code": "EBP02-006",
+   "name": "Killamari",
+   "rarity": "SP",
+   "colour": "Red",
+   "set": "EBP02",
+   "market": 75
+  },
+  {
+   "code": "EBP02-010",
+   "name": "Mau",
+   "rarity": "OSR",
+   "colour": "Blue",
+   "set": "EBP02",
+   "market": 120
+  },
+  {
+   "code": "EBP02-014",
+   "name": "Celaray",
+   "rarity": "C",
+   "colour": "Green",
+   "set": "EBP02",
+   "market": 310
+  },
+  {
+   "code": "EBP02-018",
+   "name": "Ribbuny",
+   "rarity": "U",
+   "colour": "Purple",
+   "set": "EBP02",
+   "market": 450
+  },
+  {
+   "code": "EBP02-022",
+   "name": "Hoocrates",
+   "rarity": "R",
+   "colour": "Colorless",
+   "set": "EBP02"
+  },
+  {
+   "code": "EBP02-027",
+   "name": "Wixen",
+   "rarity": "C",
+   "colour": "Red",
+   "set": "EBP02",
+   "market": 35
+  },
+  {
+   "code": "EBP02-030",
+   "name": "Grintale",
+   "rarity": "U",
+   "colour": "Blue",
+   "set": "EBP02",
+   "market": 60
+  },
+  {
+   "code": "EBP02-034",
+   "name": "Cawgnito",
+   "rarity": "R",
+   "colour": "Green",
+   "set": "EBP02",
+   "market": 150
+  },
+  {
+   "code": "EBP02-038",
+   "name": "Vixy",
+   "rarity": "RR",
+   "colour": "Purple",
+   "set": "EBP02",
+   "market": 2200
+  },
+  {
+   "code": "EBP02-042",
+   "name": "Sparkit",
+   "rarity": "SR",
+   "colour": "Colorless",
+   "set": "EBP02",
+   "market": 85
+  }
  ]
 }
