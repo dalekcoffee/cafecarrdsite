@@ -40,13 +40,15 @@
   var TIER = { TD: 0, S: 0, C: 1, U: 2, R: 3, PR: 4, RR: 5, TSR: 6, OSR: 6, SR: 7, SP: 8, SSP: 9, TSP: 10, SSS: 11 };
   var SORTS = [
     ['rarity', 'Rarity (highest first)'],
+    ['rarity-low', 'Rarity (lowest first)'],
     ['code', 'Card number'],
     ['name', 'Name A to Z'],
     ['high', 'TCGplayer market: high to low'],
     ['low', 'TCGplayer market: low to high'],
     ['copies', 'Copies on hand']
   ];
-  var SORTS_NEED = SORTS.filter(function (x) { return x[0] !== 'copies'; });
+  // Cards I need opens on the lowest rarity first (owner 2026-12-21: friendlier for in-person trades).
+  var SORTS_NEED = [SORTS[1], SORTS[0]].concat(SORTS.slice(2).filter(function (x) { return x[0] !== 'copies'; }));
   var NEED_LINE = 'Cards I still need for my master set. Bring one to trade.';
   var NO_PRICE = 'No TCGplayer market price';
   var FOOTNOTE = 'Prices are TCGplayer market prices, used as trade values. Store prices on other sites include platform fees and shipping.';
@@ -227,6 +229,8 @@ html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helv
     if (mins < 60) return 'Checked ' + mins + ' min ago';
     return 'Checked ' + Math.round(mins / 60) + ' h ago';
   }
+  // Lowest first: an unknown or missing rarity goes last, not first.
+  function lowRank(r) { var k = rarityRank(r); return k < 0 ? 100 - k : k; }
   function rarityRank(r) { return !r ? -2 : Object.prototype.hasOwnProperty.call(TIER, r) ? TIER[r] : -1; }
 
   function priceText(c) { return c.market ? 'TCGplayer market ' + money(c.market) : NO_PRICE; }
@@ -1068,6 +1072,7 @@ html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helv
             var r = 0;
             if (mode === 'name') r = cmpText(a.name, b.name);
             else if (mode === 'rarity') r = rarityRank(b.rarity) - rarityRank(a.rarity);
+            else if (mode === 'rarity-low') r = lowRank(a.rarity) - lowRank(b.rarity);
             else if (mode === 'high') r = mk(a, b, -1);
             else if (mode === 'low') r = mk(a, b, 1);
             else if (mode === 'copies') r = b.count - a.count;
