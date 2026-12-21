@@ -6,6 +6,7 @@ Embeds for the ThePalCafe Carrd site, served with GitHub Pages. Each embed lives
 |---|---|---|
 | Marketplaces | [Marketplaces/](https://dalekcoffee.github.io/cafecarrdsite/Marketplaces/) | `https://dalekcoffee.github.io/cafecarrdsite/Marketplaces/embed.js` |
 | Inventory | [Inventory/](https://dalekcoffee.github.io/cafecarrdsite/Inventory/) | `https://dalekcoffee.github.io/cafecarrdsite/Inventory/embed.js` |
+| Trade | [Trade/](https://dalekcoffee.github.io/cafecarrdsite/Trade/) | `https://dalekcoffee.github.io/cafecarrdsite/Trade/embed.js` |
 
 ## Using an embed in Carrd
 
@@ -71,3 +72,21 @@ Each card in the Inventory list opens an enlarged view when you click it (or foc
 ### Rarity order and the SSS tag
 
 The Inventory list opens sorted by rarity, highest first: SSS, TSP, SSP, SP, OSR / TSR, SR, RR, PR, R, U, C, TD / S (the order of PalVault's rarity floors). The sort menu still changes it. SSS has a gold foil tag whose shine drifts and whose glow pulses; for readers who ask for reduced motion it stays still. No change to either Carrd snippet is needed: the embeds load `embed.js` from GitHub Pages, and browsers may keep the old script for about 10 minutes after the merge.
+
+## Trade
+
+A read-only trade list for the personal site (dalek.coffee), for people met at local game stores. It reads the same published card list as the Inventory embed but shows no store at all: no store names, logos, links or store prices. Each card shows the copies on hand and the **TCGplayer market price**, always labelled that way ("TCGplayer market $4.25"), because it is used as a trade value. A note under the list says store prices on other sites include platform fees and shipping.
+
+```html
+<div id="dc-trade" data-src="LIST_ADDRESS" data-title="Trade pick list"></div>
+<script src="https://dalekcoffee.github.io/cafecarrdsite/Trade/embed.js"></script>
+```
+
+- **Look:** the dalek.coffee core style (Space Mono and Bebas Neue, white top border, sharp corners, colour only on hover). Everything is scoped to the mount div, so nothing else on the Carrd page is touched.
+- **List:** search (name or card number, so `075` or `ebp01 075` finds EBP01-075), Set, Rarity and Colour filters (only values in the list), a sort menu (rarity high first by default, card number, name, TCGplayer market high to low or low to high, copies on hand), "N of M cards" and Clear filters. The list scrolls in its own box and adds cards as you near the bottom.
+- **Picking:** each card has a - / quantity / + stepper, up to the copies on hand. A bar under the list shows "N cards picked, TCGplayer market total $X" (plus how many picked cards have no market price, counted as $0). Picks are kept in memory only: nothing is stored, no cookies, no forms, nothing is sent.
+- **Pick sheet:** "Print pick sheet" opens a 4 x 6 in sheet in PalVault's packing slip look (no order number, no QR, no store, no buyer data); "Download pick sheet (PNG)" saves the same sheet at 203 dpi (812 x 1218 px), one file per page. More cards than fit make more pages, each marked "Page k of N". `data-title` (text only, 40 characters at most) is the sheet's header title.
+- **Cards I need:** when the list also has a `need` part (the cards still missing from the master set), two tabs appear at the top, "My trade list" (the view above) and "Cards I need". Without `need` there are no tabs. The second tab has the same search, filters and sorts (no "Copies on hand" sort), built the first time it is opened. Each tile shows art, number, rarity, name, set and the TCGplayer market price, with a stepper from 0 to 4 for how many the visitor brings. Picks on both tabs are kept together. The bar then shows "You take: N cards, TCGplayer market $A", "You bring: M cards, TCGplayer market $B" and "Difference (TCGplayer market): $X in your favour" or "in my favour" (under $0.50 it says "Even trade"). Clear picks clears both sides.
+- **Pick sheet with both sides:** with "bring" picks the sheet has two sections, "You take" and "You bring", each with its rows and "TCGplayer market total $X", then the difference line and the usual footer; a section that runs onto a new page repeats its heading with "(continued)". With only take picks the sheet is unchanged. A row with more than one copy shows "TCGplayer market $x.xx each".
+- **Data:** `{"v":1,"at":<ms>,"cards":[{"code","name","rarity","colour","set","count"?,"market"?, "stores":[...]}],"need"?:[{"code","name","rarity","colour","set","market"?}]}`. `need` is cleaned like `cards` (invalid entries dropped, duplicates removed, at most 5,000). `count` (1 to 999, default 1) is the copies on hand and `market` is the TCGplayer market price in cents; `stores` and `sealed` are ignored. The list address is never stored in this repo (it must be `https://`; a relative address only works on the preview page). The preview page uses `Trade/sample.json`, which is made up (cards, counts, prices and the time are all invented, so the preview shows "may be out of date" once its time is more than 6 hours old).
+- **When the list cannot be reached:** a network error, a timeout (10 s), an error reply, a reply that is not a valid list, or a list stamped 0 with no cards shows "The trade list is offline for a moment" with a countdown and a "Try again now" button. It retries by itself after 15, 30, 60 and 120 s, then every 5 min, pauses while the tab is hidden and retries when it comes back, and after 30 min says "The trade list is still offline. Please check back later." When it comes back the list appears without reloading. A valid empty list says "Nothing is in the trade list right now. Check back soon." A list older than 6 hours is marked "This list may be out of date."
