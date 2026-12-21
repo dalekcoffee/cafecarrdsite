@@ -104,8 +104,30 @@
 .dct .dct-tab[aria-selected="true"]{color:#fff;background:none;border-bottom-color:#fff}
 .dct-nl{margin:0;padding:10px 16px 0;font-size:11px;color:rgba(255,255,255,.65)}
 .dct-sum span{display:block}
+.dct .dct-zb{position:absolute;top:0;left:0;width:100%;height:100%;padding:0;border:0;background:none;cursor:zoom-in}
+.dct .dct-zb:hover,.dct .dct-zb:active{background:none}
+.dct-art:hover,.dct-art:active{border-color:#fff}
+.dct-n{cursor:pointer}
+.dct-zm{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483000;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;overscroll-behavior:contain;padding:16px;background:rgba(0,0,0,.85)}
+.dct-zd{position:relative;width:100%;max-width:820px;margin:auto;background:var(--bg);border-top:2px solid #fff;border-bottom:1px solid var(--b2);color:#fff}
+.dct-zbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 8px 8px 16px;border-bottom:1px solid #111}
+.dct-zbar .dct-zc{font-size:10px;color:rgba(255,255,255,.65)}
+.dct-zbtn{display:flex;gap:8px}
+.dct .dct-zbtn button{width:40px;height:40px;padding:0;font-family:'Bebas Neue',sans-serif;font-size:26px;line-height:1}
+.dct .dct-zbtn button[aria-disabled="true"]{opacity:.35;cursor:default}
+.dct .dct-zbtn button[aria-disabled="true"]:hover,.dct .dct-zbtn button[aria-disabled="true"]:active{background:var(--bg2)}
+.dct-zbody{display:flex;flex-wrap:wrap;gap:16px;padding:16px;align-items:flex-start}
+.dct-zp{position:relative;flex:0 1 auto;width:100%;width:min(100%,calc(80vh*.716));max-width:340px;margin:0 auto;aspect-ratio:63/88;background:var(--bg2);border:1px solid var(--b1);overflow:hidden}
+@supports not (aspect-ratio:1/1){.dct-zp{height:0;padding-top:139.7%}}
+.dct-zp img{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain;display:block}
+.dct-zi{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.dct-zn{margin:0;font-family:'Bebas Neue',sans-serif;font-weight:400;font-size:34px;line-height:1.05;letter-spacing:.04em;overflow-wrap:anywhere}
+.dct-zl{font-size:12px;color:rgba(255,255,255,.65)}
+.dct-zl.dct-zpr{color:#fff;font-weight:700}
+.dct-zi .dct-sp{margin-top:8px;max-width:240px}
+.dct-zi .dct-sp button{height:44px}
 .dct-hide{display:none!important}
-@media (prefers-reduced-motion:no-preference){.dct input,.dct select,.dct button,.dct-t{transition:background var(--t),border-color var(--t)}}
+@media (prefers-reduced-motion:no-preference){.dct input,.dct select,.dct button,.dct-t,.dct-art{transition:background var(--t),border-color var(--t)}}
 `;
 
   // The pick sheet in the print window: system fonts only, 4 x 6 in, 0.1 in margins.
@@ -217,6 +239,22 @@ html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helv
     return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' + pad2(d.getHours()) + pad2(d.getMinutes());
   }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+
+  // The card art, shared by the tiles and the zoom view. The official site's names carry a leading E (SOUL-011 is
+  // ESOUL-011): ask for that name first, then the plain code. A picture that fails is removed (plain frame).
+  function artImg(code, eager) {
+    var img = el('img'); img.decoding = 'async'; img.alt = ''; if (!eager) img.loading = 'lazy';
+    var urls = code.charAt(0) === 'E' ? [code] : ['E' + code, code];
+    var at = 0;
+    var artUrl = function (cd) { return ART + encodeURIComponent(cd) + '.png?src=official'; };
+    img.onerror = function () {
+      at++;
+      if (at < urls.length) { img.src = artUrl(urls[at]); return; }
+      if (img.parentNode) img.parentNode.removeChild(img);
+    };
+    img.src = artUrl(urls[0]);
+    return img;
+  }
 
   // ---- the pick sheet: totals shared by print and PNG ----
   function totals(rows) {
@@ -747,6 +785,136 @@ html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helv
         setBtn(clearPicks, !any); setBtn(printBtn, !any); setBtn(dlBtn, !any);
       }
 
+      // ---- the zoom view: one dialog inside the embed, reused for every card ----
+      var zoom = (function () {
+        var ov = el('div', 'dct-zm dct-hide');
+        var dlg = el('div', 'dct-zd');
+        dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-labelledby', 'dct-zn');
+        var bar = el('div', 'dct-zbar');
+        var pos = el('span', 'dct-zc', ''); pos.setAttribute('aria-live', 'polite');
+        var bt = el('div', 'dct-zbtn');
+        var prev = el('button', null, '\u2039'); prev.type = 'button'; prev.setAttribute('aria-label', 'Previous card');
+        var next = el('button', null, '\u203a'); next.type = 'button'; next.setAttribute('aria-label', 'Next card');
+        var close = el('button', null, '\u00d7'); close.type = 'button'; close.setAttribute('aria-label', 'Close');
+        bt.appendChild(prev); bt.appendChild(next); bt.appendChild(close);
+        bar.appendChild(pos); bar.appendChild(bt);
+        var body = el('div', 'dct-zbody');
+        var pic = el('div', 'dct-zp');
+        var info = el('div', 'dct-zi');
+        var tg = el('div', 'dct-tg');
+        var cd = el('span', 'dct-cd', ''); var rr = el('span', 'dct-r', '');
+        tg.appendChild(cd); tg.appendChild(rr);
+        var nm = el('h4', 'dct-zn', ''); nm.id = 'dct-zn';
+        var setL = el('div', 'dct-zl', ''), colL = el('div', 'dct-zl', ''), ohL = el('div', 'dct-zl', ''), prL = el('div', 'dct-zl dct-zpr', '');
+        var sp = el('div', 'dct-sp');
+        var minus = el('button', null, '\u2212'); minus.type = 'button';
+        var plus = el('button', null, '+'); plus.type = 'button';
+        var qn = el('span', 'dct-qn', '0'); qn.setAttribute('aria-live', 'polite');
+        sp.appendChild(minus); sp.appendChild(qn); sp.appendChild(plus);
+        [tg, nm, setL, colL, ohL, prL, sp].forEach(function (n) { info.appendChild(n); });
+        body.appendChild(pic); body.appendChild(info);
+        dlg.appendChild(bar); dlg.appendChild(body);
+        ov.appendChild(dlg);
+        root.appendChild(ov);
+
+        var cur = null, idx = 0, opener = null, isOpen = false, saved = null;
+
+        function draw() {
+          var list = cur.pane.list(), c = list[idx], bring = cur.pane.bring;
+          while (pic.firstChild) pic.removeChild(pic.firstChild);
+          pic.appendChild(artImg(c.code, true));
+          cd.textContent = c.code;
+          rr.textContent = c.rarity; rr.className = c.rarity ? 'dct-r' : 'dct-hide';
+          nm.textContent = c.name;
+          setL.textContent = c.set ? 'Set: ' + c.set : ''; setL.className = c.set ? 'dct-zl' : 'dct-hide';
+          colL.textContent = c.colour ? 'Colour: ' + c.colour : ''; colL.className = c.colour ? 'dct-zl' : 'dct-hide';
+          ohL.textContent = bring ? 'Cards I still need' : 'On hand: ' + c.count;
+          prL.textContent = priceText(c);
+          pos.textContent = (idx + 1) + ' of ' + list.length;
+          qty();
+          setBtn(prev, idx <= 0); setBtn(next, idx >= list.length - 1);
+          ov.scrollTop = 0;
+        }
+        function qty() {
+          var c = cur.pane.list()[idx], n = cur.pane.qty(c);
+          qn.textContent = String(n);
+          minus.setAttribute('aria-label', cur.pane.bring ? 'One fewer ' + c.name : 'Remove one ' + c.name);
+          plus.setAttribute('aria-label', cur.pane.bring ? 'You bring one more ' + c.name : 'Add one ' + c.name);
+          setBtn(minus, n <= 0); setBtn(plus, n >= cur.pane.max(c));
+        }
+        function go(d) {
+          var n = idx + d;
+          if (n < 0 || n >= cur.pane.list().length) return;
+          idx = n; draw();
+        }
+        function focusables() {
+          return Array.prototype.filter.call(dlg.querySelectorAll('button'), function (b) { return b.offsetWidth || b.offsetHeight; });
+        }
+        function onKey(e) {
+          if (!isOpen) return;
+          if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); e.stopPropagation(); shut(); return; }
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            var a = document.activeElement;
+            if (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
+            e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1); return;
+          }
+          if (e.key === 'Tab') {
+            var f = focusables();
+            if (!f.length) { e.preventDefault(); return; }
+            var first = f[0], last = f[f.length - 1], act = document.activeElement;
+            if (!dlg.contains(act)) { e.preventDefault(); first.focus(); }
+            else if (e.shiftKey && act === first) { e.preventDefault(); last.focus(); }
+            else if (!e.shiftKey && act === last) { e.preventDefault(); first.focus(); }
+          }
+        }
+        function onFocusIn(e) {
+          if (isOpen && !dlg.contains(e.target)) close.focus();
+        }
+        function shut() {
+          if (!isOpen) return;
+          isOpen = false;
+          ov.className = 'dct-zm dct-hide';
+          document.removeEventListener('keydown', onKey, true);
+          document.removeEventListener('focusin', onFocusIn, true);
+          document.body.style.overflow = saved.body;
+          document.documentElement.style.overflow = saved.html;
+          var c = cur.pane.list()[idx];
+          var back = cur.pane.artBtn(c) || (opener && opener.isConnected ? opener : null);
+          cur = null;
+          if (back) { try { back.focus(); } catch (e) {} }
+        }
+        function open(pane, c, from) {
+          var i = pane.list().indexOf(c);
+          if (i < 0) return;
+          cur = { pane: pane }; idx = i; opener = from;
+          draw();
+          if (!isOpen) {
+            isOpen = true;
+            saved = { body: document.body.style.overflow, html: document.documentElement.style.overflow };
+            document.body.style.overflow = 'hidden';
+            document.documentElement.style.overflow = 'hidden';
+            ov.className = 'dct-zm';
+            document.addEventListener('keydown', onKey, true);
+            document.addEventListener('focusin', onFocusIn, true);
+          }
+          close.focus();
+        }
+        ov.addEventListener('click', function (e) { if (e.target === ov) shut(); });
+        close.addEventListener('click', shut);
+        prev.addEventListener('click', function () { if (!isOff(prev)) go(-1); });
+        next.addEventListener('click', function () { if (!isOff(next)) go(1); });
+        function step(d) {
+          return function () {
+            var b = d > 0 ? plus : minus;
+            if (isOff(b) || !cur) return;
+            cur.pane.change(cur.pane.list()[idx], d);
+            qty();
+          };
+        }
+        plus.addEventListener('click', step(1)); minus.addEventListener('click', step(-1));
+        return { open: open };
+      })();
+
       // One pane = a toolbar, a count line and a scrolling grid of tiles. kind 'take' = my trade list, 'bring' = cards I need.
       function makePane(kind, items, host) {
         var bring = kind === 'bring';
@@ -792,21 +960,6 @@ html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helv
           .forEach(function (v) { if (rars[v]) opt(raritySel, v, v); });
         COLOUR_ORDER.forEach(function (v) { if (cols[v]) opt(colourSel, v, v); });
 
-        function art(code) {
-          var img = el('img'); img.decoding = 'async'; img.alt = ''; img.loading = 'lazy';
-          // The official site's names carry a leading E (SOUL-011 is ESOUL-011): ask for that name first, then the plain code.
-          var urls = code.charAt(0) === 'E' ? [code] : ['E' + code, code];
-          var at = 0;
-          var artUrl = function (cd) { return ART + encodeURIComponent(cd) + '.png?src=official'; };
-          img.onerror = function () {
-            at++;
-            if (at < urls.length) { img.src = artUrl(urls[at]); return; }
-            if (img.parentNode) img.parentNode.removeChild(img);
-          };
-          img.src = artUrl(urls[0]);
-          return img;
-        }
-
         function refreshTile(t) {
           var c = t.__c, n = mine[c.code] || 0;
           t.__qn.textContent = String(n);
@@ -819,7 +972,11 @@ html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helv
           t.__c = c;
           t.setAttribute('data-code', c.code);
           if (c.colour) t.style.setProperty('--c', COLOURS[c.colour]);
-          var a = el('div', 'dct-art'); a.appendChild(art(c.code));
+          var a = el('div', 'dct-art');
+          var zb = el('button', 'dct-zb'); zb.type = 'button'; zb.setAttribute('aria-label', 'View ' + c.name + ' bigger');
+          zb.setAttribute('aria-haspopup', 'dialog');
+          zb.appendChild(artImg(c.code));
+          a.appendChild(zb);
           var tg = el('div', 'dct-tg');
           tg.appendChild(el('span', 'dct-cd', c.code));
           if (c.rarity) tg.appendChild(el('span', 'dct-r', c.rarity));
@@ -840,18 +997,45 @@ html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helv
           return t;
         }
 
-        grid.addEventListener('click', function (e) {
-          var b = e.target && e.target.closest ? e.target.closest('button[data-act]') : null;
-          if (!b || isOff(b)) return;
-          var t = b.closest('.dct-t');
-          if (!t || !t.__c) return;
-          var c = t.__c, n = mine[c.code] || 0;
-          n += b.getAttribute('data-act') === '+' ? 1 : -1;
-          n = Math.max(0, Math.min(max(c), n));
+        function tileOf(code) { return grid.querySelector('[data-code="' + code + '"]'); }
+        // One stepper rule for the tile and the zoom view: change the pick, then refresh the tile and the bar.
+        function change(c, delta) {
+          var n = Math.max(0, Math.min(max(c), (mine[c.code] || 0) + delta));
           if (n) mine[c.code] = n; else delete mine[c.code];
-          refreshTile(t);
+          var t = tileOf(c.code);
+          if (t) refreshTile(t);
           setNote('');
           refreshBar();
+        }
+        var pane = {
+          bring: bring,
+          list: function () { return current; },
+          qty: function (c) { return mine[c.code] || 0; },
+          max: max,
+          change: change,
+          // The art button of a card, adding more tiles first when it is further down the list than what is built.
+          artBtn: function (c) {
+            var t = tileOf(c.code);
+            while (!t && shown < current.length) { fill(); t = tileOf(c.code); }
+            if (t) { try { t.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+            return t ? t.querySelector('.dct-zb') : null;
+          }
+        };
+
+        grid.addEventListener('click', function (e) {
+          var tg = e.target && e.target.closest ? e.target : null;
+          if (!tg) return;
+          var b = tg.closest('button[data-act]');
+          if (!b) {
+            var z = tg.closest('.dct-zb, .dct-n');
+            var zt = z ? z.closest('.dct-t') : null;
+            if (zt && zt.__c) zoom.open(pane, zt.__c, zt.querySelector('.dct-zb'));
+            return;
+          }
+          if (isOff(b)) return;
+          var t = b.closest('.dct-t');
+          if (!t || !t.__c) return;
+          change(t.__c, b.getAttribute('data-act') === '+' ? 1 : -1);
         });
 
         // The list scrolls inside its own box; the next cards are added as the reader nears the bottom.
@@ -917,7 +1101,7 @@ html,body{margin:0;padding:0;background:#fff;color:#000;font:9pt/1.25 Arial,Helv
           q.value = ''; setSel.value = ''; raritySel.value = ''; colourSel.value = '';
           render();
         });
-        return { render: render, clearAll: function () { Array.prototype.forEach.call(grid.children, refreshTile); } };
+        return { render: render, clearAll: function () { Array.prototype.forEach.call(grid.children, refreshTile); }, refresh: function () { Array.prototype.forEach.call(grid.children, refreshTile); } };
       }
 
       panes.take = makePane('take', cards, takeHost);
